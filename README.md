@@ -21,6 +21,15 @@ Other users may configure their gateways differently (different providers,
 models, MCP tools, auth settings). The gateway ID (`d6b3mk93mouc73cortj0`)
 is sent via the `rp-aigw-id` header to route requests to the correct instance.
 
+## Prerequisites
+
+- **Python 3.12+**
+- **[Poetry](https://python-poetry.org/)** for dependency management
+- **Redpanda AI Gateway** credentials:
+  - OIDC client ID and secret (from [Redpanda Cloud](https://cloud.redpanda.com))
+  - Gateway ID (`rp-aigw-id` header value)
+- **LangSmith** API key (optional, for tracing)
+
 ## Quick start
 
 ```bash
