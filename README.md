@@ -145,8 +145,10 @@ Both must be on **every** request — LLM calls and MCP calls.
 
 The gateway's MCP endpoint (`/mcp/`) uses a **meta-tool pattern**:
 
-1. `list_tools()` returns a single tool: **`tool_search`**
-2. Calling `tool_search` discovers the *actual* tools available on the gateway
+1. `list_tools()` returns a small set of static tools — **`tool_search`** plus
+   tools from the `mcp_orchestrator_d6b3mk93mouc73cortj0` server for programmatic
+   tool calling
+2. Calling `tool_search` discovers *additional* tools available on the gateway
    (e.g. `redpanda-docs:ask_redpanda_question`)
 3. The set of discovered tools **can change at any time** — they are not static
 
