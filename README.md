@@ -1,0 +1,239 @@
+# Redpanda AI Gateway Agent
+
+A LangGraph ReAct agent that connects to the [Redpanda AI Gateway](https://gw.ai.panda.dev)
+for unified LLM access and MCP tool calling, with optional LangSmith tracing.
+
+## About the gateway
+
+The [Redpanda AI Gateway](https://gw.ai.panda.dev) is a **multi-tenant** platform
+where each user configures their own gateway instance. This project uses the gateway at:
+
+```
+https://gw.ai.panda.dev/.redpanda/gateways/d5sgdp65rtrc73bvpar0
+```
+
+This particular gateway is configured with **OpenAI-compatible API format** but
+routes to **Anthropic** as the model provider behind the scenes. The gateway
+handles all provider-specific auth and request translation — clients only see
+a standard OpenAI chat completions interface.
+
+Other users may configure their gateways differently (different providers,
+models, MCP tools, auth settings). The gateway ID (`d5sgdp65rtrc73bvpar0`)
+is sent via the `rp-aigw-id` header to route requests to the correct instance.
+
+## Quick start
+
+```bash
+# Install dependencies
+poetry install
+
+# Configure credentials
+cp .env.example .env
+# Edit .env with your REDPANDA_CLIENT_ID and REDPANDA_CLIENT_SECRET
+
+# Run the agent
+poetry run redpanda-agent
+```
+
+## Architecture
+
+```
+[Python Agent (LangGraph)]
+    |
+    |-- OIDC client_credentials flow (authlib) --> Bearer token
+    |
+    |-- ChatOpenAI(base_url="https://gw.ai.panda.dev/v1", ...)
+    |       |
+    |       +-- OpenAI-compatible API via gateway (any upstream provider)
+    |
+    |-- MCP Tools via gateway (https://gw.ai.panda.dev/mcp/)
+    |       |
+    |       +-- tool_search      --> discovers available tools dynamically
+    |       +-- AgentMiddleware  --> injects & executes discovered tools at runtime
+    |
+    |-- LangSmith tracing (env vars: LANGSMITH_API_KEY, LANGSMITH_PROJECT)
+```
+
+## Project structure
+
+```
+src/agent/
+    __init__.py
+    auth.py      # OIDC token management (authlib, client_credentials)
+    gateway.py   # ChatOpenAI configured for the gateway
+    tools.py     # MCP tool loading + AgentMiddleware for dynamic discovery
+    sprite.py    # 8-bit red panda pixel art
+    graph.py     # LangGraph agent graph (create_agent + middleware)
+    main.py      # TUI entry point (Textual)
+```
+
+---
+
+## Gateway integration notes
+
+> Gotchas and design decisions for integrating LangChain/LangGraph with the
+> Redpanda AI Gateway.
+
+### This gateway returns OpenAI-format responses
+
+This gateway instance is configured with OpenAI compatibility enabled. It
+translates upstream provider responses (Anthropic in our case) into the
+**OpenAI chat completions** format (`choices`, `chat.completion`, etc.).
+This is a **per-gateway configuration** — other gateways on the platform may
+behave differently depending on how their owner configured them.
+
+```json
+{
+  "id": "msg_...",
+  "object": "chat.completion",
+  "choices": [{ "message": { "content": "...", "role": "assistant" } }]
+}
+```
+
+**Implication:** Use `ChatOpenAI` (from `langchain-openai`), **not**
+`ChatAnthropic`. Point it at `{gateway_url}/v1`:
+
+```python
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(
+    base_url="https://gw.ai.panda.dev/v1",
+    api_key="not-used",  # auth is via OIDC Bearer token
+    model="anthropic/claude-sonnet-4-6",
+    default_headers={
+        "Authorization": f"Bearer {token}",
+        "rp-aigw-id": gateway_id,
+    },
+)
+```
+
+### OIDC authentication requires `scope=openid`
+
+The token endpoint is:
+```
+POST https://gw.ai.panda.dev/.redpanda/oidc/oauth/token
+```
+
+The `client_credentials` grant **must** include `scope=openid` — otherwise the
+server returns a database constraint error (`null value in column "scopes"`).
+
+```python
+token_response = await client.fetch_token(
+    url=token_endpoint,
+    grant_type="client_credentials",
+    scope="openid",  # <-- REQUIRED
+)
+```
+
+### Every request needs two headers
+
+| Header          | Value                   | Purpose                    |
+|-----------------|-------------------------|----------------------------|
+| `Authorization` | `Bearer <oidc_token>`   | OIDC authentication        |
+| `rp-aigw-id`    | `d5sgdp65rtrc73bvpar0`  | Identifies the gateway instance |
+
+Both must be on **every** request — LLM calls and MCP calls.
+
+### MCP: two-level dynamic tool discovery
+
+The gateway's MCP endpoint (`/mcp/`) uses a **meta-tool pattern**:
+
+1. `list_tools()` returns a single tool: **`tool_search`**
+2. Calling `tool_search` discovers the *actual* tools available on the gateway
+   (e.g. `redpanda-docs:ask_redpanda_question`)
+3. The set of discovered tools **can change at any time** — they are not static
+
+#### The problem with `langchain-mcp-adapters`
+
+`MultiServerMCPClient.get_tools()` calls `list_tools()` once and wraps the
+results as LangChain `StructuredTool` objects. When the LLM discovers a new
+tool via `tool_search` and tries to call it, LangGraph's `ToolNode` rejects it:
+
+```
+Error: redpanda-docs:ask_redpanda_question is not a valid tool, try one of [tool_search].
+```
+
+#### The fix: `AgentMiddleware` for dynamic tool injection
+
+LangChain 1.0's `create_agent` supports `AgentMiddleware` — hooks that wrap
+model calls and tool calls at runtime. We use a custom `MCPGatewayMiddleware`
+with two hooks:
+
+- **`awrap_model_call`** — injects dynamically discovered tools into the
+  model's tool list before each LLM call
+- **`awrap_tool_call`** — intercepts calls to discovered tools and executes
+  them via the raw MCP `ClientSession.call_tool()` (which has no client-side
+  validation and accepts any tool name)
+
+When `tool_search` returns results, the middleware parses them and registers
+`StructuredTool` wrappers. These appear as normal tools to the LLM on
+subsequent turns.
+
+```python
+from langchain.agents import create_agent
+
+graph = create_agent(
+    model=llm,
+    tools=static_tools,       # e.g. [tool_search]
+    middleware=[middleware],   # MCPGatewayMiddleware
+)
+```
+
+The agent's workflow becomes:
+1. **`tool_search`** — discover available tools (middleware caches them)
+2. **`redpanda-docs-ask_redpanda_question(...)`** — call discovered tools
+   directly by name (middleware routes to MCP session)
+
+See the [LangChain forum discussion](https://forum.langchain.com/t/are-dynamic-tool-lists-allowed-when-using-create-agent/1920)
+for background on this pattern.
+
+#### Tool name sanitization
+
+The OpenAI API requires tool names to match `^[a-zA-Z0-9_-]{1,128}$`. MCP
+tool names like `redpanda-docs:ask_redpanda_question` contain colons. The
+middleware sanitizes names (replacing invalid characters with `-`) and
+maintains a mapping back to the original MCP name for execution.
+
+#### Why not pre-discover at startup?
+
+The tool set is dynamic — tools can be added, removed, or renamed on the
+gateway without restarting the agent. Pre-discovering and hard-coding tool
+definitions at startup would go stale.
+
+### MCP transport
+
+Use `streamable_http` (not `sse` or `stdio`):
+
+```python
+client = MultiServerMCPClient({
+    "gateway": {
+        "transport": "streamable_http",
+        "url": "https://gw.ai.panda.dev/mcp/",
+        "headers": { ... },
+    },
+})
+```
+
+### LangSmith tracing
+
+Zero-code — just set environment variables:
+
+```bash
+LANGSMITH_API_KEY=<key>
+LANGSMITH_PROJECT=redpanda-agent
+LANGSMITH_TRACING=true
+```
+
+LangChain/LangGraph auto-detect these and trace all LLM + tool calls.
+
+### Dependency notes
+
+| Package                    | Why                                          |
+|----------------------------|----------------------------------------------|
+| `langchain-openai`         | Gateway speaks OpenAI format, not Anthropic   |
+| `langchain-anthropic`      | Kept as dependency but **not used for LLM**   |
+| `langchain-mcp-adapters`   | MCP client + tool conversion (static tools)   |
+| `authlib`                  | OIDC `client_credentials` with token caching  |
+
+`langchain-anthropic` can be removed if you don't need it elsewhere. The
+gateway handles upstream auth injection — you never set `ANTHROPIC_API_KEY`.
