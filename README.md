@@ -13,7 +13,7 @@ https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co/.redpanda/gateways/d6b3
 ```
 
 This particular gateway is configured with **OpenAI-compatible API format** but
-routes to **Anthropic** as the model provider behind the scenes. The gateway
+routes to **Google Gemini** as the model provider behind the scenes. The gateway
 handles all provider-specific auth and request translation — clients only see
 a standard OpenAI chat completions interface.
 
@@ -77,7 +77,7 @@ src/agent/
 ### This gateway returns OpenAI-format responses
 
 This gateway instance is configured with OpenAI compatibility enabled. It
-translates upstream provider responses (Anthropic in our case) into the
+translates upstream provider responses (Google Gemini in our case) into the
 **OpenAI chat completions** format (`choices`, `chat.completion`, etc.).
 This is a **per-gateway configuration** — other gateways on the platform may
 behave differently depending on how their owner configured them.
@@ -91,7 +91,7 @@ behave differently depending on how their owner configured them.
 ```
 
 **Implication:** Use `ChatOpenAI` (from `langchain-openai`), **not**
-`ChatAnthropic`. Point it at `{gateway_url}/v1`:
+`ChatAnthropic` (or any provider-specific client). Point it at `{gateway_url}/v1`:
 
 ```python
 from langchain_openai import ChatOpenAI
@@ -237,10 +237,8 @@ LangChain/LangGraph auto-detect these and trace all LLM + tool calls.
 
 | Package                    | Why                                          |
 |----------------------------|----------------------------------------------|
-| `langchain-openai`         | Gateway speaks OpenAI format, not Anthropic   |
-| `langchain-anthropic`      | Kept as dependency but **not used for LLM**   |
+| `langchain-openai`         | Gateway speaks OpenAI format regardless of upstream provider |
 | `langchain-mcp-adapters`   | MCP client + tool conversion (static tools)   |
 | `authlib`                  | OIDC `client_credentials` with token caching  |
 
-`langchain-anthropic` can be removed if you don't need it elsewhere. The
-gateway handles upstream auth injection — you never set `ANTHROPIC_API_KEY`.
+The gateway handles upstream auth injection — you never set provider API keys directly.
