@@ -152,21 +152,11 @@ The gateway's MCP endpoint (`/mcp/`) uses a **meta-tool pattern**:
    (e.g. `redpanda-docs:ask_redpanda_question`)
 3. The set of discovered tools **can change at any time** — they are not static
 
-#### The problem with `langchain-mcp-adapters`
+#### `AgentMiddleware` for dynamic tool injection
 
-`MultiServerMCPClient.get_tools()` calls `list_tools()` once and wraps the
-results as LangChain `StructuredTool` objects. When the LLM discovers a new
-tool via `tool_search` and tries to call it, LangGraph's `ToolNode` rejects it:
-
-```
-Error: redpanda-docs:ask_redpanda_question is not a valid tool, try one of [tool_search].
-```
-
-#### The fix: `AgentMiddleware` for dynamic tool injection
-
-LangChain 1.0's `create_agent` supports `AgentMiddleware` — hooks that wrap
-model calls and tool calls at runtime. We use a custom `MCPGatewayMiddleware`
-with two hooks:
+Because tools are dynamically discovered, we use LangChain 1.0's
+`AgentMiddleware` to inject them at runtime. A custom `MCPGatewayMiddleware`
+provides two hooks:
 
 - **`awrap_model_call`** — injects dynamically discovered tools into the
   model's tool list before each LLM call
