@@ -21,7 +21,7 @@ textual = ">=3.0"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
-dead = ">=1.5"
+vulture = ">=2.14"
 
 [tool.poetry.scripts]
 redpanda-agent = "agent.main:main"

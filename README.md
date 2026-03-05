@@ -1,15 +1,15 @@
 # Redpanda AI Gateway Agent
 
-A LangGraph ReAct agent that connects to the [Redpanda AI Gateway](https://gw.ai.panda.dev)
+A LangGraph ReAct agent that connects to the [Redpanda AI Gateway](https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co)
 for unified LLM access and MCP tool calling, with optional LangSmith tracing.
 
 ## About the gateway
 
-The [Redpanda AI Gateway](https://gw.ai.panda.dev) is a **multi-tenant** platform
+The [Redpanda AI Gateway](https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co) is a **multi-tenant** platform
 where each user configures their own gateway instance. This project uses the gateway at:
 
 ```
-https://gw.ai.panda.dev/.redpanda/gateways/d5sgdp65rtrc73bvpar0
+https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co/.redpanda/gateways/d6b3mk93mouc73cortj0
 ```
 
 This particular gateway is configured with **OpenAI-compatible API format** but
@@ -18,7 +18,7 @@ handles all provider-specific auth and request translation — clients only see
 a standard OpenAI chat completions interface.
 
 Other users may configure their gateways differently (different providers,
-models, MCP tools, auth settings). The gateway ID (`d5sgdp65rtrc73bvpar0`)
+models, MCP tools, auth settings). The gateway ID (`d6b3mk93mouc73cortj0`)
 is sent via the `rp-aigw-id` header to route requests to the correct instance.
 
 ## Quick start
@@ -42,11 +42,11 @@ poetry run redpanda-agent
     |
     |-- OIDC client_credentials flow (authlib) --> Bearer token
     |
-    |-- ChatOpenAI(base_url="https://gw.ai.panda.dev/v1", ...)
+    |-- ChatOpenAI(base_url="https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co/v1", ...)
     |       |
     |       +-- OpenAI-compatible API via gateway (any upstream provider)
     |
-    |-- MCP Tools via gateway (https://gw.ai.panda.dev/mcp/)
+    |-- MCP Tools via gateway (https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co/mcp/)
     |       |
     |       +-- tool_search      --> discovers available tools dynamically
     |       +-- AgentMiddleware  --> injects & executes discovered tools at runtime
@@ -97,9 +97,9 @@ behave differently depending on how their owner configured them.
 from langchain_openai import ChatOpenAI
 
 llm = ChatOpenAI(
-    base_url="https://gw.ai.panda.dev/v1",
+    base_url="https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co/v1",
     api_key="not-used",  # auth is via OIDC Bearer token
-    model="anthropic/claude-sonnet-4-6",
+    model="google/gemini-3-flash-preview",
     default_headers={
         "Authorization": f"Bearer {token}",
         "rp-aigw-id": gateway_id,
@@ -107,30 +107,37 @@ llm = ChatOpenAI(
 )
 ```
 
-### OIDC authentication requires `scope=openid`
+### OIDC authentication
 
-The token endpoint is:
+The identity provider metadata is at:
 ```
-POST https://gw.ai.panda.dev/.redpanda/oidc/oauth/token
+https://auth.prd.cloud.redpanda.com/.well-known/openid-configuration
 ```
 
-The `client_credentials` grant **must** include `scope=openid` — otherwise the
-server returns a database constraint error (`null value in column "scopes"`).
+The token endpoint (from the discovery document) is:
+```
+POST https://auth.prd.cloud.redpanda.com/oauth/token
+```
+
+Use a plain `client_credentials` grant with no explicit scope:
 
 ```python
 token_response = await client.fetch_token(
     url=token_endpoint,
     grant_type="client_credentials",
-    scope="openid",  # <-- REQUIRED
 )
 ```
+
+> **Note:** The required scopes depend on the IdP and client configuration.
+> Some gateway deployments may require `scope=openid` — check your IdP's
+> discovery document and client settings if you get `access_denied` errors.
 
 ### Every request needs two headers
 
 | Header          | Value                   | Purpose                    |
 |-----------------|-------------------------|----------------------------|
 | `Authorization` | `Bearer <oidc_token>`   | OIDC authentication        |
-| `rp-aigw-id`    | `d5sgdp65rtrc73bvpar0`  | Identifies the gateway instance |
+| `rp-aigw-id`    | `d6b3mk93mouc73cortj0`  | Identifies the gateway instance |
 
 Both must be on **every** request — LLM calls and MCP calls.
 
@@ -208,7 +215,7 @@ Use `streamable_http` (not `sse` or `stdio`):
 client = MultiServerMCPClient({
     "gateway": {
         "transport": "streamable_http",
-        "url": "https://gw.ai.panda.dev/mcp/",
+        "url": "https://ai-gateway.d6b2mdhdvf8ruqkbl2mg.clusters.rdpa.co/mcp/",
         "headers": { ... },
     },
 })

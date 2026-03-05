@@ -13,7 +13,7 @@ async def create_llm(auth: GatewayAuth) -> ChatOpenAI:
     The gateway returns OpenAI-compatible responses regardless of upstream provider.
     """
     headers = await auth.get_headers()
-    model = os.environ.get("REDPANDA_MODEL", "anthropic/claude-sonnet-4-6")
+    model = os.environ.get("REDPANDA_MODEL", "google/gemini-3-flash-preview")
 
     return ChatOpenAI(
         base_url=f"{auth.gateway_url}/v1",
