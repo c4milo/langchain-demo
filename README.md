@@ -26,7 +26,7 @@ is sent via the `rp-aigw-id` header to route requests to the correct instance.
 - **Python 3.12+**
 - **[Poetry](https://python-poetry.org/)** for dependency management
 - **Redpanda AI Gateway** credentials:
-  - OIDC client ID and secret (from [Redpanda Cloud](https://cloud.redpanda.com))
+  - A **service account** created in [Redpanda Cloud](https://cloud.redpanda.com) with permissions to the specific cluster (provides the OIDC client ID and secret)
   - Gateway ID (`rp-aigw-id` header value)
 - **LangSmith** API key (optional, for tracing)
 
